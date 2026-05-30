@@ -6,9 +6,10 @@ Terraform configuration to provision AWS networking and an Amazon EKS cluster wi
 
 This repository deploys:
 
-- **VPC** — public and private subnets across two AZs, NAT gateway, DNS support ([terraform-aws-modules/vpc](https://registry.terraform.io/modules/terraform-aws-modules/vpc/aws))
-- **EKS cluster** — private API endpoint, control plane logging, API authentication mode, core add-ons
-- **Managed node group** — Bottlerocket (configurable) workers in private subnets
+- **VPC** — public and private subnets in two AZs; NAT gateway in public subnets for private-subnet egress ([terraform-aws-modules/vpc](https://registry.terraform.io/modules/terraform-aws-modules/vpc/aws))
+- **EKS cluster** — control plane and API in private subnets; private API endpoint only; control plane logging and API authentication mode
+- **Managed node group** — worker nodes in the same private subnets as the cluster
+- **Bastion** — not created by this repo; expected in a private subnet and used to reach the private Kubernetes API
 - **Optional monitoring** — `amazon-cloudwatch-observability` add-on when Container Insights is enabled
 - **Optional Karpenter** — controller IAM (via upstream module) and Helm chart when enabled
 
@@ -16,16 +17,33 @@ State is stored remotely in S3 with encryption and lockfile support.
 
 ## Architecture
 
+The VPC module creates **public** and **private** subnets in each availability zone. Outbound traffic from private subnets uses a NAT gateway in the public subnets. EKS (control plane ENIs, worker nodes) and the bastion host all live in **private** subnets; only the NAT gateway and internet gateway sit in public subnets.
+
 ```mermaid
 flowchart TB
-  subgraph AWS
-    VPC[VPC module]
-    EKS[EKS cluster]
-    NG[Managed node group]
-    VPC --> EKS
-    EKS --> NG
-    Bastion[Bastion host] -->|HTTPS 443| EKS
+  Internet((Internet))
+
+  subgraph VPC["VPC"]
+    IGW[Internet Gateway]
+
+    subgraph PublicAZ["Public subnets"]
+      NAT[NAT Gateway]
+    end
+
+    subgraph PrivateAZ["Private subnets"]
+      Bastion[Bastion EC2]
+      EKS[EKS control plane]
+      NG[Managed node group]
+    end
+
+    IGW --> NAT
+    NAT -->|egress| PrivateAZ
   end
+
+  Internet --> IGW
+  Bastion -->|HTTPS 443| EKS
+  EKS --- NG
+
   TF[Terraform] --> S3[(S3 state bucket)]
   TF --> VPC
   TF --> EKS
@@ -33,9 +51,12 @@ flowchart TB
 
 | Component | Design choice |
 |-----------|----------------|
+| Subnets | Public subnets: NAT, internet gateway path. Private subnets: EKS, nodes, bastion |
+| Cluster placement | `subnet_ids` = VPC private subnets (`eks.tf` → `module.vpc.private_subnets`) |
 | Cluster API | Private endpoint only; public access disabled |
 | API access | Ingress allowed from bastion security group on port 443 |
-| Worker nodes | Deployed in private subnets |
+| Worker nodes | Same private subnets as the cluster |
+| Bastion | Deployed in a private subnet (outside this repo); `bastion_sg_id` in tfvars |
 | Authentication | EKS API mode (`API` by default in `terraform.tfvars`) |
 | IAM | AWS managed policies for cluster and node roles (see `modules/eks/v1/iam.tf`) |
 
@@ -63,7 +84,7 @@ flowchart TB
 - [Terraform](https://www.terraform.io/downloads) `>= 1.0`
 - [AWS CLI](https://aws.amazon.com/cli/) configured with credentials that can create VPC, EKS, IAM, and S3 resources
 - An **S3 bucket** for remote state (name configured in `state-store.tf`)
-- A **bastion host** in the VPC with a security group ID passed as `bastion_sg_id` (required to reach the private Kubernetes API)
+- A **bastion host** in a **private subnet** of the VPC, with its security group ID passed as `bastion_sg_id` (required to reach the private Kubernetes API)
 - For Karpenter (`enable_karpenter = true`): run `terraform apply` from a host that can reach the cluster API (e.g. the bastion), with `kubectl`/`helm` access via `aws eks get-token`
 
 ## Configuration
