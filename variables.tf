@@ -83,7 +83,7 @@ variable "node_max_size" {
 }
 
 variable "enable_container_insights" {
-  type = bool
+  type    = bool
   default = false
 }
 
