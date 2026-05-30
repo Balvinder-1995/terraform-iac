@@ -23,11 +23,11 @@ bastion_sg_id                 = "sg-0f79ff1cf1b2564bd"
 eks_addons = {
   vpc-cni = {}
   kube-proxy = {}
-  pod-identity-agent = {}
+  eks-pod-identity-agent = {}
 }
 node_capacity_type  = "ON_DEMAND"
 node_instance_types = ["t3a.medium"]
 node_ami_type       = "BOTTLEROCKET_x86_64"
 node_max_size       = 2
 enable_container_insights = true
-enable_karpenter = true
+enable_karpenter = false # enable this when you want to have karpenter deployed in eks cluster. Make sure you run terraform apply from bastion which is authenticated to EKS cluster.
